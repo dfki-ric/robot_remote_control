@@ -6,6 +6,9 @@
 
 #include <iostream>
 #include <atomic>
+#include <chrono>
+#include <ctime>
+#include <thread>
 
 
 #include "Transports.hpp"
@@ -1465,4 +1468,87 @@ BOOST_AUTO_TEST_CASE(buffer_setting_overwrite_per_channel) {
     BOOST_CHECK(controller.telemetryAdders[CURRENT_POSE]->overwrite[0].load() == false);
     BOOST_CHECK(controller.telemetryAdders[JOINT_STATE]->overwrite[0].load() == false);
     BOOST_CHECK(controller.telemetryAdders[JOINT_STATE]->overwrite[1].load() == true);
+}
+
+namespace {
+float secondsSince(const std::chrono::steady_clock::time_point &start) {
+    return std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+}
+}
+
+BOOST_AUTO_TEST_CASE(receive_timeout_zmq) {
+    // inproc: no port needed, the zmq context is shared by all TransportZmq instances
+    TransportZmq pub("inproc://receive_timeout_zmq", TransportZmq::PUB);
+    TransportZmq sub("inproc://receive_timeout_zmq", TransportZmq::SUB);
+    BOOST_TEST(sub.supportsReceiveTimeout());
+
+    // nothing to receive: returns after the timeout instead of blocking forever
+    std::string buf;
+    sub.setReceiveTimeout(100);
+    BOOST_CHECK_EQUAL(sub.getReceiveTimeout(), 100);
+    auto start = std::chrono::steady_clock::now();
+    BOOST_CHECK_EQUAL(sub.receive(&buf, Transport::TIMEOUT), 0);
+    float waited = secondsSince(start);
+    BOOST_TEST(waited >= 0.09);
+    BOOST_TEST(waited < 0.5);
+
+    // timeout 0 does not wait
+    sub.setReceiveTimeout(0);
+    start = std::chrono::steady_clock::now();
+    BOOST_CHECK_EQUAL(sub.receive(&buf, Transport::TIMEOUT), 0);
+    BOOST_TEST(secondsSince(start) < 0.05);
+
+    // a message arriving while waiting ends the wait
+    sub.setReceiveTimeout(2000);
+    std::thread sender([&pub]() {
+        usleep(100000);
+        pub.send("data");
+    });
+    start = std::chrono::steady_clock::now();
+    BOOST_CHECK_EQUAL(sub.receive(&buf, Transport::TIMEOUT), 4);
+    BOOST_TEST(secondsSince(start) < 1.0);
+    BOOST_CHECK_EQUAL(buf, "data");
+    sender.join();
+}
+
+BOOST_AUTO_TEST_CASE(threaded_update_waits_for_telemetry) {
+    RobotController controller(transports.robotControllerCommands, transports.robotControllerTelemetry);
+    ControlledRobot robot(transports.controlledRobotCommands, transports.controlledRobotTelemetry);
+    robot.startUpdateThread(10);
+    // no pause between the updates: the thread has to wait in the receive
+    controller.startUpdateThread(0);
+    controller.setHeartBeatDuration(0.1);
+
+    // telemetry still arrives
+    Pose telemetry_data = TypeGenerator::genPose();
+    Pose currentpose;
+    usleep(100 * 1000);
+    robot.setCurrentPose(telemetry_data);
+    auto start = std::chrono::steady_clock::now();
+    // poses of earlier tests may still be queued in the shared transports
+    while (secondsSince(start) < 2) {
+        if (controller.getCurrentPose(&currentpose) && currentpose.SerializeAsString() == telemetry_data.SerializeAsString()) {
+            break;
+        }
+        usleep(10000);
+    }
+    COMPARE_PROTOBUF(telemetry_data, currentpose);
+
+    // and the heartbeats keep the connection
+    usleep(300 * 1000);
+    BOOST_CHECK_EQUAL(controller.isConnected(), true);
+    BOOST_CHECK_EQUAL(robot.isConnected(), true);
+
+    if (transports.robotControllerTelemetry->supportsReceiveTimeout()) {
+        // the threads sleep instead of polling the telemetry (that took a full core)
+        std::clock_t cpuStart = std::clock();
+        usleep(500 * 1000);
+        float cpu = static_cast<float>(std::clock() - cpuStart) / CLOCKS_PER_SEC;
+        BOOST_TEST(cpu < 0.25);
+    }
+
+    // stopping waits at most one receive timeout, not until the next telemetry
+    start = std::chrono::steady_clock::now();
+    controller.stopUpdateThread();
+    BOOST_TEST(secondsSince(start) < 0.5);
 }

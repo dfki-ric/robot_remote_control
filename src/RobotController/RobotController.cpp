@@ -14,6 +14,11 @@
 
 using namespace robot_remote_control;
 
+namespace {
+// longest wait for telemetry in a threaded update(): stopUpdateThread() waits at most this long
+const unsigned int MAX_TELEMETRY_WAIT_MS = 100;
+}
+
 
 RobotController::RobotController(TransportSharedPtr commandTransport, TransportSharedPtr telemetryTransport, const size_t &buffersize, const float &maxLatency):UpdateThread(),
     commandTransport(commandTransport),
@@ -235,11 +240,26 @@ bool RobotController::setPermission(const Permission& permission) {
 void RobotController::update() {
     if (telemetryTransport.get()) {
         std::string buf;
-        Transport::Flags flags = Transport::NONE;
-        // if (!this->threaded()){
-            flags = Transport::NOBLOCK;
-        // }
+        Transport::Flags flags = Transport::NOBLOCK;
+        if (this->threaded() && telemetryTransport->supportsReceiveTimeout()) {
+            // the update thread waits in the receive for the first message instead of polling (spins
+            // with a 0 ms update interval), at most until the next heartbeat is due; a receive without
+            // timeout would block the heartbeats and stopUpdateThread() while no telemetry arrives
+            unsigned int waitMs = MAX_TELEMETRY_WAIT_MS;
+            if (heartBeatDuration != 0) {
+                float untilHeartBeat = heartBeatDuration - heartBeatTimer.getElapsedTime();
+                if (untilHeartBeat <= 0) {
+                    waitMs = 0;
+                } else if (untilHeartBeat * 1000 < waitMs) {
+                    waitMs = untilHeartBeat * 1000;
+                }
+            }
+            telemetryTransport->setReceiveTimeout(waitMs);
+            flags = Transport::TIMEOUT;
+        }
         while (telemetryTransport->receive(&buf, flags)) {
+            // take the other queued messages without waiting
+            flags = Transport::NOBLOCK;
             MessageId type = evaluateTelemetry(buf);
             if (type != NO_TELEMETRY_DATA) {
                 auto callCb = [&](const std::function<void(const MessageId & type)> &cb){cb(type);};

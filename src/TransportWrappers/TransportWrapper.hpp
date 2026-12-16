@@ -7,7 +7,7 @@ namespace robot_remote_control {
 class TransportWrapper: public Transport {
  public: 
     
-    enum Flags {NONE = 0x0, NOBLOCK = 0x1};
+    enum Flags {NONE = 0x0, NOBLOCK = 0x1, TIMEOUT = 0x2};
 
     TransportWrapper(std::shared_ptr<Transport> transport):Transport(),transport(transport){};
     virtual ~TransportWrapper(){};
@@ -49,6 +49,19 @@ class TransportWrapper: public Transport {
 
     uint8_t getTransportSupportBitmask() override {
         return transport->getTransportSupportBitmask();
+    }
+
+    // the wrapped transport receives, so it handles the TIMEOUT flag
+    bool supportsReceiveTimeout() override {
+        return transport->supportsReceiveTimeout();
+    }
+
+    void setReceiveTimeout(const unsigned int &milliseconds) override {
+        transport->setReceiveTimeout(milliseconds);
+    }
+
+    unsigned int getReceiveTimeout() override {
+        return transport->getReceiveTimeout();
     }
 
  protected:

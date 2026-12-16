@@ -38,7 +38,15 @@ int TransportZmq::receive(std::string* buf, Flags flags) {
 bool TransportZmq::receiveMessage(std::string* buf, Flags flags) {
     zmq::message_t requestmsg;
     zmq::recv_flags zmqflag = zmq::recv_flags::none;
-    if (flags & NOBLOCK) {
+    if (flags & TIMEOUT) {
+        // wait at most receiveTimeoutMs for a message, then take it without blocking
+        zmq_pollitem_t item = {socket->handle(), 0, ZMQ_POLLIN, 0};
+        if (zmq_poll(&item, 1, static_cast<long>(receiveTimeoutMs)) <= 0) {
+            // timeout, or interrupted (-1, EINTR)
+            return false;
+        }
+        zmqflag = zmq::recv_flags::dontwait;
+    } else if (flags & NOBLOCK) {
         zmqflag = zmq::recv_flags::dontwait;
     }
 

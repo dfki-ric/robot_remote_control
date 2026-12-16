@@ -9,9 +9,15 @@ namespace robot_remote_control {
 class Transport {
  public: 
     
-    enum Flags {NONE = 0x0, NOBLOCK = 0x1};
+    /**
+     * @brief receive/send flags
+     * NOBLOCK: return immediately when no data is available
+     * TIMEOUT: (receive only) wait at most the receive timeout (setReceiveTimeout()) for data,
+     *          only for transports that supportsReceiveTimeout(), others may block without limit
+     */
+    enum Flags {NONE = 0x0, NOBLOCK = 0x1, TIMEOUT = 0x2};
 
-    Transport():supports(UNSET){};
+    Transport():supports(UNSET), receiveTimeoutMs(100){};
     virtual ~Transport(){};
 
     /**
@@ -77,6 +83,26 @@ class Transport {
         return supports;
     }
 
+    /**
+     * @brief whether receive() and receiveMessage() support the TIMEOUT flag
+     */
+    virtual bool supportsReceiveTimeout() {
+        return false;
+    }
+
+    /**
+     * @brief set the time receive() and receiveMessage() wait at most for data with the TIMEOUT flag
+     *
+     * @param milliseconds the timeout, 0 does not wait (like NOBLOCK)
+     */
+    virtual void setReceiveTimeout(const unsigned int &milliseconds) {
+        receiveTimeoutMs = milliseconds;
+    }
+
+    virtual unsigned int getReceiveTimeout() {
+        return receiveTimeoutMs;
+    }
+
  protected:
     uint8_t supports;
     void setTransportSupport(uint8_t supportdef){
@@ -84,6 +110,7 @@ class Transport {
     }
 
     Serialization serialization;
+    unsigned int receiveTimeoutMs;
 
 };
     

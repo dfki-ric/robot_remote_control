@@ -755,7 +755,18 @@ class RobotController: public UpdateThread {
                 }else{
                     data.ParseFromString(serializedMessage);
                 }
-                RingBufferAccess::pushData(buffers->lockedAccess().get()[type][channel], data, overwrite[channel].load());
+                std::vector< std::function<void(const CLASS & data)> > callbacks;
+                {
+                    auto lockedBuffers = buffers->lockedAccess();
+                    std::shared_ptr<RingBufferBase> buffer = lockedBuffers.get()[type][channel];
+                    if (RingBufferAccess::pushData(buffer, data, overwrite[channel].load(), false)) {
+                        callbacks = RingBufferAccess::getDataReceivedCallbacks<CLASS>(buffer);
+                    }
+                }
+                // after releasing the buffer lock: the callbacks may read the telemetry (e.g. getCurrentPose())
+                for (const auto &callback : callbacks) {
+                    callback(data);
+                }
             }
         };
 

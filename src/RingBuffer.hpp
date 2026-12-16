@@ -93,13 +93,19 @@ template <class TYPE> class RingBuffer: public RingBufferBase {
             }
         }
 
-        bool pushData(const TYPE & data, bool overwriteIfFull = false) {
+        /**
+         * @param callCallbacks false: the caller calls the data received callbacks (getDataReceivedCallbacks()),
+         *        e.g. after releasing a lock the callbacks may need
+         */
+        bool pushData(const TYPE & data, bool overwriteIfFull = false, bool callCallbacks = true) {
             if (contentsize != buffersize) {
                 buffer[in] = data;
                 ++contentsize;
                 ++in;
                 in %= buffersize;
-                notify(data);
+                if (callCallbacks) {
+                    notify(data);
+                }
                 return true;
             } else if (overwriteIfFull) {
                 // buffer full, force-push (overwrite latest)
@@ -108,7 +114,9 @@ template <class TYPE> class RingBuffer: public RingBufferBase {
                 out %= buffersize;
                 ++in;
                 in %= buffersize;
-                notify(data);
+                if (callCallbacks) {
+                    notify(data);
+                }
                 ++droppedMessages;
                 return true;
             }
@@ -161,6 +169,10 @@ template <class TYPE> class RingBuffer: public RingBufferBase {
             callbacks.push_back(cb);
         }
 
+        std::vector< std::function<void (const TYPE & data)> > getDataReceivedCallbacks() const {
+            return callbacks;
+        }
+
         void printState() {
             printf("%s : buffersize: %i, contentsize %i, in %i, out %i\n", typeid(*this).name(), buffersize, contentsize, in, out);
         }
@@ -180,10 +192,10 @@ template <class TYPE> class RingBuffer: public RingBufferBase {
 
 class RingBufferAccess{
     public:
-        template<class DATATYPE> static bool pushData(std::shared_ptr<RingBufferBase> buffer, const DATATYPE & data, bool overwrite = false) {
+        template<class DATATYPE> static bool pushData(std::shared_ptr<RingBufferBase> buffer, const DATATYPE & data, bool overwrite = false, bool callCallbacks = true) {
             std::shared_ptr< RingBuffer<DATATYPE> > dataclass = std::dynamic_pointer_cast< RingBuffer<DATATYPE> >(buffer);
             if (dataclass.get()) {
-                return dataclass->pushData(data, overwrite);
+                return dataclass->pushData(data, overwrite, callCallbacks);
             }
             return false;
         }
@@ -211,6 +223,14 @@ class RingBufferAccess{
                 return true;
             }
             return false;
+        }
+
+        template<class DATATYPE> static std::vector< std::function<void(const DATATYPE & data)> > getDataReceivedCallbacks(const std::shared_ptr<RingBufferBase> &buffer) {
+            std::shared_ptr< RingBuffer<DATATYPE> > dataclass = std::dynamic_pointer_cast< RingBuffer<DATATYPE> >(buffer);
+            if (dataclass.get()) {
+                return dataclass->getDataReceivedCallbacks();
+            }
+            return {};
         }
 };
 

@@ -44,6 +44,10 @@ class TransportZmq: public Transport {
 
     bool receiveMessage(std::string* buf, Flags flags = NONE) override;
 
+    bool supportsReceiveTimeout() override {
+        return true;
+    }
+
     /**
      * @brief disconnect socket (only for connection tests)
      */
