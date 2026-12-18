@@ -116,10 +116,6 @@ if (plotjuggler_FOUND)
     # target_link_libraries(PlotJugglerDataSample
     #     ${PJ_LIBRARIES})
 
-    if (COMPILING_WITH_AMENT)
-        ament_target_dependencies(DataStreamRRC plotjuggler)
-        # ament_target_dependencies(PlotJugglerDataSample plotjuggler)
-    endif()
     #------- Install the libraries -------
 
     install(
